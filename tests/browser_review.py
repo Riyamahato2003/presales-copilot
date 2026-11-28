@@ -99,7 +99,7 @@ with tempfile.TemporaryDirectory() as temp:
             page.locator("#decision-checked").check()
             page.get_by_role("button",name="Record reviewer decision").click()
             expect(page.locator("#review-summary")).to_contain_text("2 of 2")
-            expect(page.locator("#review-summary")).to_contain_text("1 unresolved")
+            expect(page.locator("#review-summary")).to_contain_text("2 unresolved")
             expect(page.locator("#reviewed-download")).to_be_visible()
             with page.expect_download() as download:
                 page.locator("#reviewed-download").click()
