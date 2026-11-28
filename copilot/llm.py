@@ -66,7 +66,7 @@ class HashEmbedder:
 
 
 class GeminiLLM:
-    def __init__(self):
+    def __init__(self, cache_path: Path | None = None):
         load_dotenv()
         key = os.getenv("GEMINI_API_KEY")
         if not key:
@@ -80,7 +80,7 @@ class GeminiLLM:
         self.embed_model = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-001")
         self.embed_backend = os.getenv("EMBED_BACKEND", "gemini")
         self.min_interval = float(os.getenv("MIN_INTERVAL_SEC", "4"))
-        self.cache = Cache()
+        self.cache = Cache(cache_path)
         self._last_call = 0.0
         self._local = HashEmbedder()
 
