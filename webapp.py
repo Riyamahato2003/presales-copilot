@@ -1,13 +1,13 @@
 """Browser interface for Pre-Sales Copilot."""
 from __future__ import annotations
-import base64, hmac, json, logging, os, threading, time, uuid, zipfile
+import base64, hmac, json, logging, os, threading, time, uuid, zipfile, re
 from io import BytesIO
 from pathlib import Path
 from typing import Literal
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from copilot.llm import GeminiLLM
+from copilot.llm import GeminiLLM, QuotaExceeded
 from copilot.pipeline import run_pipeline
 from copilot.evidence_view import job_folder, read_result, resolve_evidence, render_preview
 
@@ -33,8 +33,9 @@ if JOBS.exists():
         try:
             saved=json.loads(f.read_text(encoding='utf-8'))
             if saved.get('status') in ('queued','running'):
-                saved.update(status='failed',error='Server restarted before this job completed. Start a new run; successful LLM responses remain cached locally.')
+                saved.update(status='interrupted',download=None,error='Server restarted. Resume the same job to restore completed assessments.')
             state[f.parent.name]=saved
+            if saved.get('status') == 'interrupted': persist(f.parent.name)
         except Exception:
             logging.warning('Ignoring unreadable job state: %s',f)
 
@@ -77,14 +78,80 @@ def execute(jid,tender,brochures,out):
             state[jid]['logs'].append(str(msg))
             state[jid]['logs']=state[jid]['logs'][-500:]
             persist(jid)
+    llm=None
     try:
         with lock: state[jid]['status']='running'; persist(jid)
-        llm=GeminiLLM()
-        run_pipeline(llm,str(tender),[str(p) for p in brochures],str(out),log=log,model_name=llm.model)
-        with lock: state[jid].update(status='complete',download=f'/api/jobs/{jid}/download'); persist(jid)
-    except Exception as exc:
+        folder=JOBS/jid
+        llm=GeminiLLM(cache_path=folder/'provider_cache.sqlite')
+        result=run_pipeline(llm,str(tender),[str(p) for p in brochures],str(out),log=log,
+                            model_name=llm.model,checkpoint_path=folder/'checkpoint.sqlite')
+        meta=result['meta']
+        with lock:
+            state[jid].update(status=meta['run_status'],download=f'/api/jobs/{jid}/download',
+                              completed_rows=meta['completed_rows'],total_rows=meta['total_rows'],
+                              reused_rows=meta['reused_rows'],error=None)
+            persist(jid)
+    except QuotaExceeded:
+        with lock:
+            state[jid].update(status='interrupted',download=None,error='Provider quota exhausted before the matrix was generated. Resume after quota is available.')
+            persist(jid)
+    except Exception:
         logging.exception('Job failed')
-        with lock: state[jid].update(status='failed',error=f'Run failed. Contact the administrator with job ID {jid}.'); persist(jid)
+        with lock: state[jid].update(status='failed',download=None,error=f'Run failed. Resume if the cause has been resolved, or contact the administrator with job ID {jid}.'); persist(jid)
+    finally:
+        if llm is not None:
+            llm.cache.db.close()
+
+
+def reserve_attempt(jid):
+    """Caller holds lock; bound new and resumed provider runs together."""
+    from datetime import datetime, timezone
+    today=datetime.now(timezone.utc).date()
+    def today_epoch(value):
+        return datetime.fromtimestamp(value,timezone.utc).date()==today
+    count=sum(sum(today_epoch(t) for t in s.get('attempts',[s.get('created_at',0)])) for s in state.values())
+    if count>=max(1,int(os.getenv('MAX_DAILY_JOBS','5'))):
+        raise HTTPException(429,'Daily run-attempt limit reached. Try again after the limit resets.')
+    if any(s.get('status') in ('queued','running') for s in state.values()):
+        raise HTTPException(429,'Another run is in progress.')
+    if jid in state and len(state[jid].get('attempts',[]))>=20:
+        raise HTTPException(429,'This job has reached its resume limit.')
+
+
+def resume_inputs(jid):
+    folder=job_folder(JOBS,jid)
+    saved=state[jid]
+    names=saved.get('inputs')
+    if not isinstance(names,list) or not 2<=len(names)<=6:
+        raise HTTPException(409,'This older job has no saved input manifest; upload again.')
+    paths=[]
+    for i,name in enumerate(names):
+        if not isinstance(name,str) or not name.startswith(f'{i:02d}_') or Path(name).name!=name or '/' in name or chr(92) in name:
+            raise HTTPException(409,'Invalid stored input manifest.')
+        path=folder/name
+        if path.is_symlink() or not path.is_file() or path.resolve().parent!=folder.resolve():
+            raise HTTPException(409,'Original input unavailable; upload again.')
+        paths.append(path)
+    return paths
+
+
+@app.post('/api/jobs/{jid}/resume')
+def resume_job(jid:str, request:Request):
+    # Custom same-origin request header prevents cross-site form submissions
+    # from spending provider quota using a browser's cached Basic credentials.
+    if request.headers.get('x-copilot-resume')!='1':
+        raise HTTPException(403,'Resume must be initiated from the workspace.')
+    with lock:
+        if jid not in state: raise HTTPException(404,'Job not found')
+        if state[jid].get('status') not in ('partial','interrupted','failed'):
+            raise HTTPException(409,'Job is not resumable.')
+        paths=resume_inputs(jid)
+        reserve_attempt(jid)
+        state[jid].setdefault('attempts',[state[jid].get('created_at',0)]).append(time.time())
+        state[jid].update(status='queued',error=None,download=None)
+        persist(jid)
+    threading.Thread(target=execute,args=(jid,paths[0],paths[1:],JOBS/jid/'compliance_matrix.xlsx'),daemon=True).start()
+    return {'job_id':jid,'status':'queued'}
 
 def valid_file(filename:str, content:bytes)->bool:
     suffix=Path(filename).suffix.lower()
@@ -121,14 +188,7 @@ async def create_job(tender: UploadFile=File(...),brochures: list[UploadFile]=Fi
         except (OSError,ValueError): pass
     if len(brochures)>5: raise HTTPException(400,'Upload no more than five manufacturer documents per run.')
     with lock:
-        if sum(s.get('status') in ('queued','running') for s in state.values())>=1:
-            raise HTTPException(429,'Another run is in progress. Wait for it to finish before starting another.')
-        from datetime import datetime, timezone
-        today=datetime.now(timezone.utc).date()
-        daily_limit=max(1,int(os.getenv('MAX_DAILY_JOBS','5')))
-        today_count=sum(1 for s in state.values() if datetime.fromtimestamp(s.get('created_at',0),timezone.utc).date()==today)
-        if today_count>=daily_limit:
-            raise HTTPException(429,f'Daily run limit reached ({daily_limit}). Try again tomorrow or ask the administrator to adjust MAX_DAILY_JOBS.')
+        reserve_attempt(None)
     files=[tender,*brochures]; allowed={'.pdf','.doc','.docx','.xlsx'}
     if any(Path(f.filename or '').suffix.lower() not in allowed for f in files):
         raise HTTPException(400,'Only PDF, DOC, DOCX, and XLSX files are supported.')
@@ -151,7 +211,14 @@ async def create_job(tender: UploadFile=File(...),brochures: list[UploadFile]=Fi
     for i,f in enumerate(brochures,1):
         p=folder/safe_name(i,f); p.write_bytes(payloads[i]); bp.append(p)
     with lock:
-        state[jid]={'status':'queued','logs':[],'error':None,'download':None,'created_at':time.time()}
+        try:
+            reserve_attempt(None)
+        except HTTPException:
+            import shutil
+            shutil.rmtree(folder,ignore_errors=True)
+            raise
+        now=time.time()
+        state[jid]={'status':'queued','logs':[],'error':None,'download':None,'created_at':now,'attempts':[now],'inputs':[tp.name,*[p.name for p in bp]]}
         persist(jid)
     threading.Thread(target=execute,args=(jid,tp,bp,folder/'compliance_matrix.xlsx'),daemon=True).start()
     return {'job_id':jid,'status':'queued'}
@@ -165,7 +232,7 @@ def get_job(jid:str):
 @app.get('/api/jobs/{jid}/download')
 def download(jid:str):
     with lock:
-        if state.get(jid,{}).get('status')!='complete': raise HTTPException(409,'Output not ready')
+        if state.get(jid,{}).get('status') not in ('complete','partial'): raise HTTPException(409,'Output not ready')
     p=JOBS/jid/'compliance_matrix.xlsx'
     if not p.is_file(): raise HTTPException(404,'Output not found')
     return FileResponse(p,filename='compliance_matrix.xlsx')
@@ -175,7 +242,7 @@ def completed_folder(jid: str):
     with lock:
         if jid not in state:
             raise HTTPException(404, "Job not found")
-        if state[jid].get("status") != "complete":
+        if state[jid].get("status") not in ("complete", "partial"):
             raise HTTPException(409, "Output not ready")
     return folder
 
