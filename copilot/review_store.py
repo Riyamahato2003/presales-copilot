@@ -110,7 +110,7 @@ def summarize(events, rows):
     latest = {}
     for e in events:
         latest[(e["product"],e["req_id"])] = e
-    unresolved = sum(e["status"] in ("Needs human review","Not found") for e in latest.values())
+    unresolved = sum(e["status"] in ("Needs human review","Not found","Partial") for e in latest.values())
     return {"total":len(rows), "reviewed":len(latest), "unresolved":unresolved,
             "all_reviewed":len(latest)==len(rows), "latest":list(latest.values()), "history":events}
 
@@ -164,7 +164,7 @@ def reviewed_workbook(folder,payload):
             ["Engineer-reviewed draft — not customer approval"],
             ["Analysis snapshot",fingerprint],
             ["Reviewed assessments",summary["reviewed"]],
-            ["Unresolved (Not found / Needs human review)",summary["unresolved"]],
+            ["Outstanding (Partial / Not found / Needs human review)",summary["unresolved"]],
             ["Reviewer labels are self-reported; shared workspace account."],
             ["Human decisions are not independent proof of compliance. Recheck all deviations and commitments before issue."],
         ]: literal_row(info,line)
