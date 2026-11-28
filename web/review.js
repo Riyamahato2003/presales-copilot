@@ -180,8 +180,7 @@
         if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"Could not save decision ("+r.status+").");
         if(job!==targetJob)return;
         reviews=d;renderReviewSummary();
-        if(epoch===revision){renderList(false);renderDetail();}
-        else {renderList(false);renderDetail();}
+        renderList(false);renderDetail();
       }catch(e){if(epoch===revision){message.textContent=e.message;save.disabled=false;}}
     };
     const events=reviews.history.filter(e=>e.product===product&&e.req_id===row.req_id).slice().reverse();
