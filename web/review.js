@@ -158,11 +158,12 @@
     const reviewer=el("input");reviewer.id="decision-reviewer";reviewer.maxLength=80;reviewer.value=current?.reviewer||"";
     const reason=el("textarea");reason.id="decision-reason";reason.maxLength=2000;reason.rows=3;
     reason.value=current?.reason||"";
+    const value=el("input");value.id="decision-value";value.maxLength=500;value.value=current?.reviewed_value||"";
     const reference=el("textarea");reference.id="decision-reference";reference.maxLength=1000;reference.rows=2;
     reference.value=current?.evidence_reference||"";
     function input(label,control){const l=el("label",label,"decision-label");l.htmlFor=control.id;panel.append(l,control);}
     input("Reviewer decision",status);input("Reviewer name / label (self-reported)",reviewer);
-    input("Reason for decision or correction",reason);input("Source document and page / clause supporting the decision",reference);
+    input("Reviewed offered value (optional)",value);input("Reason for decision or correction",reason);input("Source document and page / clause supporting the decision",reference);
     const checked=el("input");checked.type="checkbox";checked.id="decision-checked";
     const consent=el("label",null,"decision-confirm");consent.htmlFor=checked.id;
     consent.append(checked,el("span","I inspected the original material and accept responsibility for this recorded decision. Missing evidence remains unresolved."));
@@ -175,7 +176,7 @@
       save.disabled=true;message.textContent="Saving…";
       const targetJob=job;
       try{
-        const r=await fetch("/api/jobs/"+encodeURIComponent(targetJob)+"/reviews",{method:"POST",headers:{"Content-Type":"application/json","X-Copilot-Review":"1"},body:JSON.stringify({product,req_id:row.req_id,expected_revision:current?.revision||0,status:status.value,reviewer:reviewer.value,reason:reason.value,evidence_reference:reference.value,source_checked:true})});
+        const r=await fetch("/api/jobs/"+encodeURIComponent(targetJob)+"/reviews",{method:"POST",headers:{"Content-Type":"application/json","X-Copilot-Review":"1"},body:JSON.stringify({product,req_id:row.req_id,expected_revision:current?.revision||0,status:status.value,reviewer:reviewer.value,reason:reason.value,evidence_reference:reference.value,reviewed_value:value.value,source_checked:true})});
         const d=await r.json();
         if(!r.ok)throw Error(typeof d.detail==="string"?d.detail:"Could not save decision ("+r.status+").");
         if(job!==targetJob)return;
@@ -188,7 +189,7 @@
       const history=el("details");history.append(el("summary","Decision history ("+events.length+")"));
       for(const e of events){
         const box=el("div",null,"review-signal");
-        box.append(el("strong","Revision "+e.revision+" · "+e.status),el("p",e.reason),el("p",e.evidence_reference),el("small",e.reviewer+" · "+e.recorded_at));
+        box.append(el("strong","Revision "+e.revision+" · "+e.status),el("p",e.reason),el("p",e.reviewed_value),el("p",e.evidence_reference),el("small",e.reviewer+" · "+e.recorded_at));
         history.append(box);
       }panel.append(history);
     }
