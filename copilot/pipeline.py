@@ -43,6 +43,8 @@ def _run(llm, tender, brochures, out_xlsx, top_k, model_name, log, cp):
             raise ValueError("No readable tender content.")
         tender_ocr = any(c.kind == "ocr" for c in tender_chunks)
         reqs = extract_requirements(llm, "\n".join(c.text for c in tender_chunks if c.kind != "pdf_table"))
+        if not reqs:
+            raise ValueError("No requirements extracted; inspect the tender before proceeding.")
         link_requirements(reqs, tender_chunks)
         if tender_ocr:
             for r in reqs:
