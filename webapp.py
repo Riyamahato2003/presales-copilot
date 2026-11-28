@@ -3,11 +3,13 @@ from __future__ import annotations
 import base64, hmac, json, logging, os, threading, time, uuid, zipfile
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from copilot.llm import GeminiLLM
 from copilot.pipeline import run_pipeline
+from copilot.evidence_view import job_folder, read_result, resolve_evidence, render_preview
 
 ROOT=Path(__file__).resolve().parent
 JOBS=Path(os.getenv('COPILOT_DATA_DIR',str(ROOT/'data'/'web_jobs')))
@@ -59,7 +61,12 @@ async def access_and_size_guard(request: Request, call_next):
     if too_large:
         from starlette.responses import PlainTextResponse
         return PlainTextResponse('Upload is too large (30 MB total limit).',status_code=413)
-    return await call_next(request)
+    response = await call_next(request)
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['Referrer-Policy'] = 'no-referrer'
+    response.headers['X-Frame-Options'] = 'DENY'
+    return response
 
 @app.get('/',response_class=HTMLResponse)
 def home(): return (ROOT/'web'/'index.html').read_text(encoding='utf-8')
@@ -162,3 +169,26 @@ def download(jid:str):
     p=JOBS/jid/'compliance_matrix.xlsx'
     if not p.is_file(): raise HTTPException(404,'Output not found')
     return FileResponse(p,filename='compliance_matrix.xlsx')
+
+def completed_folder(jid: str):
+    folder = job_folder(JOBS, jid)
+    with lock:
+        if jid not in state:
+            raise HTTPException(404, "Job not found")
+        if state[jid].get("status") != "complete":
+            raise HTTPException(409, "Output not ready")
+    return folder
+
+
+@app.get('/api/jobs/{jid}/results')
+def job_results(jid: str):
+    return JSONResponse(read_result(completed_folder(jid)))
+
+
+@app.get('/api/jobs/{jid}/evidence')
+def evidence_preview(jid: str, product: str, row: int, side: Literal["tender", "supplier"]):
+    folder = completed_folder(jid)
+    path, page, regions = resolve_evidence(folder, read_result(folder), product, row, side)
+    image, highlighted = render_preview(path, page, regions)
+    return Response(image, media_type="image/png",
+                    headers={"X-Evidence-Highlight": "region" if highlighted else "page-only"})
