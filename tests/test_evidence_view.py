@@ -44,7 +44,7 @@ def test_results_and_both_evidence_pages_are_protected(job):
     assert c.get(root+"/results").status_code==401
     assert c.get(root+"/evidence",params={"product":"01_offer","row":0,"side":"tender"}).status_code==401
     r=c.get(root+"/results",auth=AUTH)
-    assert r.status_code==200 and r.json()==data
+    assert r.status_code==200 and r.json()==json.loads(json.dumps(data))
     assert r.headers["cache-control"]=="no-store"
     original=(folder/"00_tender.pdf").read_bytes()
     for side in ("tender","supplier"):
