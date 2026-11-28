@@ -98,3 +98,24 @@ This is not exactly-once provider execution: an interruption between an external
 ### V2 durable human review checkpoint
 
 After a complete analysis, the private workspace supports explicit reviewer decisions, corrected offered values, rationale, source references, and confirmation of source inspection. Decisions are stored in a separate SQLite event history tied to a hash of the completed analysis. Revisions require the latest observed revision number; stale writes are rejected. Original verified draft statuses and evidence are never overwritten by review endpoints. The reviewed workbook is separate from the original Excel draft and is generated only after every assessment has a recorded human decision. It retains original and reviewed fields and includes the revision history. Partial, Not found and Needs human review remain outstanding; all-reviewed does not mean all-compliant or customer-approved. Reviewer labels are self-reported under the existing shared workspace password, not authenticated individual identities. History is append-only through this application's review API, not tamper-proof against an administrator with filesystem access. Job files (including the history) remain subject to retention cleanup, currently seven days of inactivity on subsequent uploads; export and archive privately if needed. Review requires persistent storage and a single worker. No customer documents or provider calls are needed for the regression or Chromium tests.
+
+### V2 evaluation safeguards
+
+The offline evaluator now requires unique exact clause alignment (formatting normalization preserves units, case, signs and values), or a manually confirmed mapping to a requirement ID. Duplicate reference matches are ambiguous, not double-counted. Incomplete assessments cannot receive a correct status score. Reports separate reference alignment, completed/scored rows, exact status agreement over all reference rows, agreement among scored rows, compliant disagreements, abstentions, and optional exact citation-reference agreement. Reference files may declare `reference_kind` as `unverified_reference` (default), `supplier_self_assessment`, or `independently_reviewed`; the latter requires source references. The declared reference kind is not independently authenticated by the software. A benchmark result is agreement with the supplied reference, not proof of compliance accuracy. Supply `--product` for multi-product results. Use a private reference file with rows such as:
+
+```json
+{
+  "reference_kind": "independently_reviewed",
+  "rows": [
+    {
+      "clause": "Travel minimum 25 mm",
+      "clause_ref": "1",
+      "status": "Compliant",
+      "source_reference": "Synthetic example: tender page 1; offer page 2",
+      "expected_evidence": {"source_file": "offer.pdf", "page": 2, "quote": "Travel: 110 mm"}
+    }
+  ]
+}
+```
+
+For a reviewer-confirmed non-exact alignment, include `req_id` and `mapping_confirmed: true` in the reference row. Do not create benchmark labels by copying the model output; independently review the documents first. Missing annexures, incomplete quotes and unknown configurations must remain unresolved. This checkpoint adds evaluation tooling, not measured results on customer documents.
