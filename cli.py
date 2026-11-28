@@ -33,7 +33,7 @@ def cmd_run(a) -> None:
               "(e.g. 20 requirements x 2 brochures = ~41 calls). Embeddings: a few batched calls, or 0 with EMBED_BACKEND=local.")
         return
     llm = GeminiLLM()
-    run_pipeline(llm, a.tender, a.brochure, a.out, top_k=a.top_k, model_name=llm.model)
+    run_pipeline(llm, a.tender, a.brochure, a.out, top_k=a.top_k, model_name=llm.model, checkpoint_path=a.checkpoint)
 
 
 def cmd_eval(a) -> None:
@@ -51,6 +51,7 @@ def main() -> None:
     r.add_argument("--out", default="out/compliance_matrix.xlsx")
     r.add_argument("--top-k", type=int, default=6)
     r.add_argument("--dry-run", action="store_true")
+    r.add_argument("--checkpoint", help="Private SQLite checkpoint; reuse with identical files and settings to resume.")
     r.set_defaults(fn=cmd_run)
     e = sub.add_parser("eval"); e.add_argument("--results", required=True); e.add_argument("--gold", required=True)
     e.add_argument("--product"); e.set_defaults(fn=cmd_eval)
