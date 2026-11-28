@@ -56,6 +56,8 @@ class MatchResult(RawMatch):
     evidence_locator: str = ""
     evidence_regions: list[tuple[float, float, float, float]] = Field(default_factory=list)
     evidence_kind: str = ""
+    numeric_outcome: str = "not_evaluated"
+    numeric_detail: str = ""
     verifier_note: str = ""
     extraction_note: str = ""
     run_state: RunState = "completed"
