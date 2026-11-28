@@ -62,6 +62,7 @@ class Quantity:
 class Check:
     outcome: str
     detail: str
+    mode: str = ""
 
 
 def prepare(text: str) -> str:
@@ -100,6 +101,8 @@ def interval(text: str):
 def compare(clause: str, offered: str, quote: str) -> Check:
     """Read constraint from the actual clause, not an LLM's inferred bound."""
     c, o, q = map(prepare, (clause, offered, quote))
+    if max(len(c), len(o), len(q)) > 4000:
+        return Check("undetermined", "Expression exceeds numerical review limit.")
     bounds, ranges, tolerances = list(BOUND.finditer(c)), list(RANGE.finditer(c)), list(TOL.finditer(c))
     if not (bounds or ranges or tolerances):
         return Check("not_applicable", "No supported explicit numeric constraint.")
@@ -110,7 +113,7 @@ def compare(clause: str, offered: str, quote: str) -> Check:
         return Check("undetermined", "Multiple or overlapping constraints need review.")
     m = (bounds or ranges or tolerances)[0]
     remainder = c[:m.start()] + c[m.end():]
-    if re.search(r"\d|±", remainder):
+    if re.search(r"\d|±|\b(?:not|optional|excluded|except|approx(?:imately)?|nominal)\b", remainder, re.I):
         return Check("undetermined", "Additional numerical context needs review.")
     # The offered expression must occur in the quoted excerpt as a complete
     # value, not as a substring of another number or unit.
@@ -120,6 +123,10 @@ def compare(clause: str, offered: str, quote: str) -> Check:
         return Check("undetermined", "Evidence has a qualifier or exclusion.")
     try:
         if ranges:
+            if not re.search(r"\b(?:cover|coverage|range|adjustable|operating)\b", c, re.I):
+                return Check("undetermined", "Interval coverage intent is not explicit.")
+            if re.search(r"\b(?:allowed|permitted|within|must not|limit)\b", c, re.I):
+                return Check("undetermined", "Permitted interval is not necessarily a capability range.")
             required = interval(m[0])
             actual = interval(o)
             if not required or not actual or required[0].dimension != actual[0].dimension:
@@ -148,6 +155,6 @@ def compare(clause: str, offered: str, quote: str) -> Check:
             ok = b.value > a.value if op in STRICT else b.value >= a.value
         else:
             ok = b.value < a.value if op in STRICT else b.value <= a.value
-        return Check("satisfied" if ok else "violated", "Converted scalar " + ("satisfies" if ok else "violates") + " the explicit " + op + " bound; parameter and configuration must still be verified.")
+        return Check("satisfied" if ok else "violated", "Converted scalar " + ("satisfies" if ok else "violates") + " the explicit " + op + " bound; parameter and configuration must still be verified.", "bound")
     except (InvalidOperation, ValueError, KeyError, OverflowError):
         return Check("undetermined", "Unsupported numerical expression; review source.")
