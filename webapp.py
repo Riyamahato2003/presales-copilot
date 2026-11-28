@@ -19,7 +19,7 @@ app=FastAPI(title='Pre-Sales Copilot')
 app.mount('/static',StaticFiles(directory=ROOT/'web'),name='static')
 state={}; lock=threading.Lock(); logging.basicConfig(level=logging.INFO)
 
-def persist(jid):
+def persist(jid, strict=False):
     folder=JOBS/jid
     try:
         temp=folder/'.state.tmp'
@@ -27,10 +27,13 @@ def persist(jid):
         temp.replace(folder/'state.json')
     except OSError:
         logging.exception('Could not persist job state')
+        if strict: raise
 
-if JOBS.exists():
+def restore_jobs():
+    if not JOBS.exists(): return
     for f in JOBS.glob('*/state.json'):
         try:
+            if not re.fullmatch(r'[0-9a-f]{32}',f.parent.name) or f.parent.is_symlink() or f.is_symlink(): continue
             saved=json.loads(f.read_text(encoding='utf-8'))
             if saved.get('status') in ('queued','running'):
                 saved.update(status='interrupted',download=None,error='Server restarted. Resume the same job to restore completed assessments.')
@@ -38,6 +41,8 @@ if JOBS.exists():
             if saved.get('status') == 'interrupted': persist(f.parent.name)
         except Exception:
             logging.warning('Ignoring unreadable job state: %s',f)
+
+restore_jobs()
 
 @app.middleware('http')
 async def access_and_size_guard(request: Request, call_next):
@@ -147,9 +152,13 @@ def resume_job(jid:str, request:Request):
             raise HTTPException(409,'Job is not resumable.')
         paths=resume_inputs(jid)
         reserve_attempt(jid)
-        state[jid].setdefault('attempts',[state[jid].get('created_at',0)]).append(time.time())
+        previous=dict(state[jid])
+        state[jid]['attempts']=[*previous.get('attempts',[previous.get('created_at',0)]),time.time()]
         state[jid].update(status='queued',error=None,download=None)
-        persist(jid)
+        try: persist(jid, strict=True)
+        except OSError:
+            state[jid]=previous
+            raise HTTPException(503,'Unable to save job state; resume was not started.')
     threading.Thread(target=execute,args=(jid,paths[0],paths[1:],JOBS/jid/'compliance_matrix.xlsx'),daemon=True).start()
     return {'job_id':jid,'status':'queued'}
 
@@ -175,17 +184,17 @@ async def create_job(tender: UploadFile=File(...),brochures: list[UploadFile]=Fi
     if not JOBS.exists(): raise HTTPException(503,'Job storage is unavailable on this host.')
     if not brochures: raise HTTPException(400,'Upload at least one brochure or offer.')
     cutoff=time.time()-7*24*60*60
-    for old in JOBS.iterdir():
-        if not old.is_dir(): continue
-        try:
-            state_path=old/'state.json'
-            meta=json.loads(state_path.read_text(encoding='utf-8')) if state_path.exists() else {}
-            created=meta.get('created_at',old.stat().st_mtime)
-            if meta.get('status') not in ('queued','running') and created<cutoff:
-                import shutil
-                shutil.rmtree(old,ignore_errors=True)
-                with lock: state.pop(old.name,None)
-        except (OSError,ValueError): pass
+    with lock:
+        for old in JOBS.iterdir():
+            if not old.is_dir() or old.is_symlink() or not re.fullmatch(r'[0-9a-f]{32}',old.name): continue
+            try:
+                meta=state.get(old.name,{})
+                last=max(meta.get('attempts') or [meta.get('created_at',old.stat().st_mtime)])
+                if meta.get('status') not in ('queued','running') and last<cutoff:
+                    import shutil
+                    shutil.rmtree(old)
+                    state.pop(old.name,None)
+            except (OSError,ValueError): pass
     if len(brochures)>5: raise HTTPException(400,'Upload no more than five manufacturer documents per run.')
     with lock:
         reserve_attempt(None)
@@ -204,8 +213,8 @@ async def create_job(tender: UploadFile=File(...),brochures: list[UploadFile]=Fi
     jid=uuid.uuid4().hex; folder=JOBS/jid; folder.mkdir(parents=True)
     def safe_name(i, upload):
         name=Path(upload.filename or f'document_{i}').name
-        clean=''.join(c for c in name if c.isalnum() or c in ' ._-()').strip(' .')[:100]
-        return f'{i:02d}_{clean or "document"}'
+        clean=''.join(c for c in Path(name).stem if c.isalnum() or c in ' ._-()').strip(' .')[:90]
+        return f'{i:02d}_{clean or "document"}{Path(name).suffix.lower()}'
     tp=folder/safe_name(0,tender); tp.write_bytes(payloads[0])
     bp=[]
     for i,f in enumerate(brochures,1):
@@ -219,7 +228,12 @@ async def create_job(tender: UploadFile=File(...),brochures: list[UploadFile]=Fi
             raise
         now=time.time()
         state[jid]={'status':'queued','logs':[],'error':None,'download':None,'created_at':now,'attempts':[now],'inputs':[tp.name,*[p.name for p in bp]]}
-        persist(jid)
+        try: persist(jid, strict=True)
+        except OSError:
+            import shutil
+            state.pop(jid,None)
+            shutil.rmtree(folder,ignore_errors=True)
+            raise HTTPException(503,'Unable to save job state; run was not started.')
     threading.Thread(target=execute,args=(jid,tp,bp,folder/'compliance_matrix.xlsx'),daemon=True).start()
     return {'job_id':jid,'status':'queued'}
 
