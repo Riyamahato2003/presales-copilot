@@ -75,7 +75,7 @@ def verify(raw: RawMatch, req: Requirement, shown: dict[str, Chunk], product: st
             # Fuzzy matching is not sufficient for a numeric assertion.
             numeric_quote = " ".join(prepare(raw.evidence_quote).split())
             source_text = " ".join(prepare(chunk.text).split())
-            literal = bool(numeric_quote and numeric_quote in source_text)
+            literal = bool(numeric_quote and re.search(r"(?<![\w.+-])" + re.escape(numeric_quote) + r"(?![\w/])", source_text))
             check = compare(req.clause_text, raw.offered_value, raw.evidence_quote)
             if check.outcome != "not_applicable" and not literal:
                 res.numeric_outcome = "undetermined"
@@ -86,6 +86,8 @@ def verify(raw: RawMatch, req: Requirement, shown: dict[str, Chunk], product: st
                 notes.append("Deterministic numerical comparison contradicts the proposed compliance.")
             if res.numeric_outcome == "satisfied" and raw.status == "Non-compliant":
                 notes.append("Numerical constraint is satisfied; review other grounds for non-compliance.")
+            if res.numeric_outcome != "not_applicable" and raw.status == "Compliant" and re.search(r"\b(?:option|optional|available on request|excluded|not included|up to|typical|tbd|tbc)\b", chunk.section + " " + chunk.text, re.I):
+                notes.append("Supplier context contains an option, qualifier or exclusion; configuration requires review.")
             if res.numeric_outcome == "undetermined" and raw.status == "Compliant":
                 notes.append("Numerical constraint unresolved: " + res.numeric_detail)
             # Relax exact-number matching only for a simple scalar bound,
