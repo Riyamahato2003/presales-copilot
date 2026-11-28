@@ -66,7 +66,7 @@ def test_revision_history_export_and_original_unchanged(case):
     assert first.status_code==200
     assert first.json()["latest"][0]["revision"]==1
     assert c.post(root+"/reviews",json=decision(),headers=HDR,auth=AUTH).status_code==409
-    second=c.post(root+"/reviews",json=decision(expected_revision=1,status="Non-compliant",reason="=1+1",reviewed_value="20 mm"),headers=HDR,auth=AUTH)
+    second=c.post(root+"/reviews",json=decision(expected_revision=1,status="Non-compliant",reason="=1+100",reviewed_value="20 mm"),headers=HDR,auth=AUTH)
     assert second.status_code==200
     assert second.json()["latest"][0]["previous_status"]=="Partial"
     assert c.get(root+"/reviewed-download",auth=AUTH).status_code==409
@@ -86,7 +86,7 @@ def test_revision_history_export_and_original_unchanged(case):
     assert matrix["E2"].value=="Compliant"
     assert matrix["I2"].value=="Non-compliant"
     assert matrix["J2"].value=="20 mm"
-    assert matrix["K2"].value=="=1+1" and matrix["K2"].data_type=="s"
+    assert matrix["K2"].value=="=1+100" and matrix["K2"].data_type=="s"
     assert wb["Decision history"].max_row==4
     assert (folder/"compliance_matrix.json").read_bytes()==original
 
