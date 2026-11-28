@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from copilot.llm import GeminiLLM, QuotaExceeded
 from copilot.pipeline import run_pipeline
 from copilot.evidence_view import job_folder, read_result, resolve_evidence, render_preview
+from copilot.review_store import Decision, get_reviews, save_review, reviewed_workbook
 
 ROOT=Path(__file__).resolve().parent
 JOBS=Path(os.getenv('COPILOT_DATA_DIR',str(ROOT/'data'/'web_jobs')))
@@ -189,7 +190,7 @@ async def create_job(tender: UploadFile=File(...),brochures: list[UploadFile]=Fi
             if not old.is_dir() or old.is_symlink() or not re.fullmatch(r'[0-9a-f]{32}',old.name): continue
             try:
                 meta=state.get(old.name,{})
-                last=max(meta.get('attempts') or [meta.get('created_at',old.stat().st_mtime)])
+                last=max([*(meta.get('attempts') or [meta.get('created_at',old.stat().st_mtime)]),meta.get('last_review_at',0)])
                 if meta.get('status') not in ('queued','running') and last<cutoff:
                     import shutil
                     shutil.rmtree(old)
@@ -273,3 +274,40 @@ def evidence_preview(jid: str, product: str, row: int, side: Literal["tender", "
     image, highlighted = render_preview(path, page, regions)
     return Response(image, media_type="image/png",
                     headers={"X-Evidence-Highlight": "region" if highlighted else "page-only"})
+
+def review_folder(jid: str):
+    # Caller holds lock to serialize review/export against retention cleanup.
+    folder = job_folder(JOBS, jid)
+    if jid not in state:
+        raise HTTPException(404, "Job not found")
+    if state[jid].get("status") != "complete":
+        raise HTTPException(409, "Finish analysis before recording reviewer decisions.")
+    return folder
+
+
+@app.get('/api/jobs/{jid}/reviews')
+def job_reviews(jid: str):
+    with lock:
+        folder = review_folder(jid)
+        return get_reviews(folder, read_result(folder))
+
+
+@app.post('/api/jobs/{jid}/reviews')
+def record_review(jid: str, decision: Decision, request: Request):
+    if request.headers.get('x-copilot-review') != '1':
+        raise HTTPException(403, "Review must be initiated from the workspace.")
+    with lock:
+        folder = review_folder(jid)
+        result = save_review(folder, read_result(folder), decision)
+        state[jid]['last_review_at'] = time.time()
+        persist(jid)
+        return result
+
+
+@app.get('/api/jobs/{jid}/reviewed-download')
+def download_reviewed(jid: str):
+    with lock:
+        folder = review_folder(jid)
+        content = reviewed_workbook(folder, read_result(folder))
+    return Response(content, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="reviewed_compliance_draft.xlsx"'})
