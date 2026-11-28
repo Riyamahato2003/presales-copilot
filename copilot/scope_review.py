@@ -46,7 +46,7 @@ def scan(req: Requirement, chunks: list[Chunk]) -> tuple[list[EvidenceSignal], b
     numeric: dict[str, EvidenceSignal] = {}
     seen: set[tuple[str,str,str,str]] = set()
     processed = 0
-    limited = False
+    limited = not bool(words)
 
     def add(flag: EvidenceSignal):
         nonlocal limited
@@ -115,13 +115,13 @@ def apply_review(req: Requirement, result: MatchResult, flags: list[EvidenceSign
         result.coverage_state = "candidate_evidence"
         result.coverage_note = "Source candidate supplied; reviewer must verify relevance, scope and configuration."
     scope_needed = req.category in {"warranty", "commercial", "testing"} or bool(SCOPE.search(req.parameter + " " + req.clause_text))
+    result.commitment_state = "requires_offer_confirmation" if scope_needed else "not_assessed"
     if scope_needed:
-        result.commitment_state = "requires_offer_confirmation"
         if result.status == "Compliant":
             reasons.append("Requirement involves a supplier commitment; document capability alone does not confirm contract scope.")
     if flags:
         result.coverage_note += " Potential exclusions, qualifiers or conflicting candidates were found by a local scan."
-        if result.status in {"Compliant", "Not found"}:
+        if result.status in {"Compliant", "Not found", "Non-compliant"}:
             reasons.append("Relevant scope or conflict signals require human review.")
     if limited:
         result.coverage_note += " Local evidence scan was limited."
