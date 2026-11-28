@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 from pathlib import Path
 from contextlib import contextmanager
@@ -31,6 +32,7 @@ def identity(llm, tender, brochures, top_k, model_name):
         "embedding_model": getattr(llm, "embed_model", ""),
         "embedding_backend": getattr(llm, "embed_backend", ""),
         "provider_class": type(llm).__name__,
+        "ocr_language": os.getenv("COPILOT_OCR_LANG", "eng"),
         "code": {p.name: digest(p) for p in sorted(root.glob("*.py"))},
     }
 
