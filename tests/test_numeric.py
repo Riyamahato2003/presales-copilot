@@ -69,3 +69,17 @@ def test_parameter_mismatch_does_not_relax_existing_gate():
 def test_optional_section_never_relaxes_existing_gate():
     match = verified("Travel minimum 25 mm", "110 mm", "Travel: 110 mm", section="Optional accessories")
     assert match.status == "Needs human review"
+
+def test_unsupported_unit_is_not_silently_accepted():
+    assert compare("Force minimum 40 g", "40 g", "Force: 40 g").outcome == "undetermined"
+
+
+def test_exact_number_does_not_override_optional_context():
+    match = verified("Travel minimum 25 mm", "25 mm", "Travel: 25 mm", section="Optional accessories")
+    assert match.status == "Needs human review"
+
+
+def test_numeric_quote_cannot_hide_a_sign():
+    match = verified("Travel minimum 25 mm", "25 mm", "25 mm", text="Travel: -25 mm")
+    assert match.numeric_outcome == "undetermined"
+    assert match.status == "Needs human review"
