@@ -105,6 +105,8 @@ def compare(clause: str, offered: str, quote: str) -> Check:
         return Check("undetermined", "Expression exceeds numerical review limit.")
     bounds, ranges, tolerances = list(BOUND.finditer(c)), list(RANGE.finditer(c)), list(TOL.finditer(c))
     if not (bounds or ranges or tolerances):
+        if re.search(r"\d", c) and re.search(r"\b(?:minimum|maximum|at least|at most|less than|more than|greater than|range)\b|[<>≤≥±]", c, re.I):
+            return Check("undetermined", "Explicit constraint uses unsupported or incomplete numerical syntax.")
         return Check("not_applicable", "No supported explicit numeric constraint.")
     # Don't apply a one-number rule to a compound or conditional requirement.
     if re.search(r"\b(?:or|and|unless|except|either|depending|when|during|after|before|at\s+\d)\b", c, re.I):
