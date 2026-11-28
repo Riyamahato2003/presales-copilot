@@ -48,6 +48,15 @@ class RawMatch(BaseModel):
     confidence: float = Field(ge=0, le=1)
 
 
+class EvidenceSignal(BaseModel):
+    kind: str
+    chunk_id: str
+    source_file: str
+    locator: str
+    excerpt: str
+    detail: str
+
+
 class MatchResult(RawMatch):
     req_id: str
     product: str
@@ -58,6 +67,12 @@ class MatchResult(RawMatch):
     evidence_kind: str = ""
     numeric_outcome: str = "not_evaluated"
     numeric_detail: str = ""
+    evidence_signals: list[EvidenceSignal] = Field(default_factory=list)
+    evidence_scan_limited: bool = False
+    evidence_retrieved_count: int = 0
+    coverage_state: str = "not_evaluated"
+    coverage_note: str = ""
+    commitment_state: str = "not_evaluated"
     verifier_note: str = ""
     extraction_note: str = ""
     run_state: RunState = "completed"
