@@ -18,8 +18,8 @@ FILLS = {"Compliant": "C6EFCE", "Partial": "FFEB9C", "Non-compliant": "FFC7CE",
          "Not found": "D9D9D9", "Needs human review": "FCE4D6"}
 HEADERS = ["Req ID", "Tender ref", "Tender requirement", "Required value", "Priority", "AI status",
            "Offered value", "Evidence (verbatim)", "Source (file, PDF page)", "Reasoning", "Confidence",
-           "Run state", "Verifier note", "Extraction note", "Reviewer override", "Effective status", "Tender form entry", "Reviewer notes", "Tender source", "Supplier evidence type", "Numeric check", "Numeric explanation"]
-WIDTHS = [8, 18, 48, 20, 12, 18, 22, 46, 26, 44, 11, 16, 36, 36, 18, 18, 14, 30, 34, 22, 20, 48]
+           "Run state", "Verifier note", "Extraction note", "Reviewer override", "Effective status", "Tender form entry", "Reviewer notes", "Tender source", "Supplier evidence type", "Numeric check", "Numeric explanation", "Evidence coverage", "Coverage note", "Commitment status", "Review signals"]
+WIDTHS = [8, 18, 48, 20, 12, 18, 22, 46, 26, 44, 11, 16, 36, 36, 18, 18, 14, 30, 34, 22, 20, 48, 28, 48, 28, 64]
 thin = Side(style="thin", color="BFBFBF")
 BORDER = Border(left=thin, right=thin, top=thin, bottom=thin)
 
@@ -66,9 +66,10 @@ def write_workbook(path: str, reqs: list[Requirement], results: dict[str, list[M
                        m.offered_value, m.evidence_quote, src, m.reasoning, round(m.confidence, 2),
                        m.run_state, m.verifier_note, m.extraction_note or r.extraction_note, None,
                        f'=IF(O{i}="",F{i},O{i})',
-                       f'=IF(P{i}="Compliant","YES",IF(P{i}="Non-compliant","NO","REVIEW"))', None, tender_src, m.evidence_kind, m.numeric_outcome, m.numeric_detail])
+                       f'=IF(P{i}="Compliant","YES",IF(P{i}="Non-compliant","NO","REVIEW"))', None, tender_src, m.evidence_kind, m.numeric_outcome, m.numeric_detail, m.coverage_state, m.coverage_note, m.commitment_state,
+                       "\n".join(f"{f.kind}: {f.source_file}, {f.locator}: {f.excerpt}" for f in m.evidence_signals)])
             # Treat untrusted document and model strings as literal text, not formulas.
-            for col in (1,2,3,4,5,6,7,8,9,10,12,13,14,19,20,21,22):
+            for col in (1,2,3,4,5,6,7,8,9,10,12,13,14,19,20,21,22,23,24,25,26):
                 cell = ws.cell(row=i, column=col)
                 if isinstance(cell.value, str):
                     cell.data_type = "s"
